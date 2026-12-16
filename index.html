@@ -1,0 +1,55 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rate lab</title>
+<style>
+body{background:#f4f6f9;color:#172942;font:16px/1.5 system-ui;margin:6vh auto;padding:0 5%;max-width:890px}
+h1{font-size:clamp(32px,5vw,52px);letter-spacing:-2px;margin:6px 0}
+small{font-weight:bold;letter-spacing:2px;color:#14685d}
+section{padding:24px;background:white;border:1px solid #dbe2ec;border-radius:16px;margin:20px 0}
+.flex{display:flex;gap:14px;flex-wrap:wrap}label{flex:auto;font-size:14px}
+input,select,button{font:inherit;border-radius:8px;border:1px solid #cdd5df;padding:10px;background:white;color:inherit}
+input,select{display:block;width:100%;box-sizing:border-box;margin-top:5px}
+button{cursor:pointer;background:#163759;color:white;border:none}button+button{background:#00796b}button:disabled{opacity:.5}
+#tiles{display:flex;gap:4px;flex-wrap:wrap;margin:16px 0}
+i{font:600 13px monospace;background:#cdf5e8;color:#075344;padding:9px;border-radius:6px}
+.bad{color:#962e1e;background:#ffe1da}table{width:100%;text-align:left;font-size:14px}td,th{padding:6px;border-bottom:1px solid #eee}
+</style>
+<small>JAVA 21 &nbsp; / &nbsp; REDIS</small><h1>Distributed rate limiter</h1>
+Two Java servers share a single quota per client and policy.
+<section><div class="flex">
+<label>Algorithm<select id="mode"><option value="token">Token bucket</option><option value="fixed">Fixed window</option></select></label>
+<label>Capacity<input id="cap" type="number" min="1" max="99" value="5" required></label>
+<label>Period (seconds)<input id="period" type="number" min="1" max="99" value="10" required></label>
+<label>Client<select id="user"><option>alice</option><option>bob</option></select></label>
+<label>Server<select id="node"><option value="">Alternate A / B</option><option value="8080">A · 8080</option><option value="8081">B · 8081</option></select></label></div>
+<p id="hint"></p><div class="flex"><button onclick="run(1)">Send one</button><button onclick="run(10)">Burst × 10</button><button onclick="run(40)">Burst × 40</button></div></section>
+<section aria-live="polite"><strong id="summary">Try a burst of 10 to exhaust Alice’s bucket.</strong>
+<div id="tiles"></div><table><thead><tr><th>Sent #</th><th>Server</th><th>HTTP</th><th>Left</th><th>Retry in</th></tr></thead><tbody id="rows"></tbody></table></section>
+<script>
+const el=id=>document.getElementById(id), val=id=>el(id).value;
+let seq=0;
+function describe(){
+ el('hint').textContent=val('mode')==='token'?
+ 'Earn one token every '+(val('period')/val('cap')).toFixed(2)+' s, up to '+val('cap')+'.':
+ 'Reset all '+val('cap')+' slots together every '+val('period')+' s on Redis time.';
+}
+document.oninput=describe;describe();
+async function run(n){
+ for(const input of document.querySelectorAll('input')) if(!input.reportValidity())return;
+ const path=['hit','mode','cap','period','user'].map(k=>k==='hit'?k:val(k)).join('/');
+ const controls=document.querySelectorAll('button,input,select');
+ controls.forEach(c=>c.disabled=true);
+ const results=await Promise.all(Array.from({length:n},async()=>{
+   const port=val('node')||8080+seq++%2;
+   const server=port==8080?'A':'B';
+   try{
+     const r=await fetch('http://'+location.hostname+':'+port+'/'+path,{method:'POST',signal:AbortSignal.timeout(6000)});
+     return {server,status:r.status,...await r.json()};
+   }catch{return {server,status:'Offline'}}
+ }));
+ const count=s=>results.filter(r=>r.status===s).length;
+ el('summary').textContent=val('user')+' · '+val('mode')+' '+val('cap')+'/'+val('period')+'s  —  '+count(200)+' allowed · '+count(429)+' limited · '+(n-count(200)-count(429))+' errors';
+ el('tiles').innerHTML=results.map(r=>'<i class="'+(r.status===200?'':'bad')+'">'+r.server+' '+r.status+'</i>').join('');
+ el('rows').innerHTML=results.map((r,i)=>'<tr><td>'+(i+1)+'</td><td>'+r.server+'</td><td>'+r.status+'</td><td>'+(r.remaining??'—')+'</td><td>'+(r.retryMs?r.retryMs+' ms':'—')+'</td></tr>').join('');
+ controls.forEach(c=>c.disabled=false);
+}
+</script></html>
