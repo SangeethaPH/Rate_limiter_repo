@@ -1,0 +1,15 @@
+services:
+  redis:
+    image: redis:7-alpine
+  a: &node
+    image: eclipse-temurin:21-jdk
+    working_dir: /lab
+    volumes: [".:/lab:ro"]
+    environment: {REDIS_HOST: redis, BIND: 0.0.0.0}
+    depends_on: [redis]
+    command: ["java","Lab.java","8080"]
+    ports: ["127.0.0.1:8080:8080"]
+  b:
+    <<: *node
+    command: ["java","Lab.java","8081"]
+    ports: ["127.0.0.1:8081:8081"]
